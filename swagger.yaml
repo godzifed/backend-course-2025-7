@@ -1,0 +1,168 @@
+openapi: 3.0.0
+info:
+  title: Inventory API
+  version: 1.0.0
+servers:
+  - url: http://localhost:3000
+paths:
+  /register:
+    post:
+      summary: Register new inventory item
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                inventory_name:
+                  type: string
+                description:
+                  type: string
+                photo:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Created
+        '400':
+          description: Bad Request
+
+  /inventory:
+    get:
+      summary: Get all inventory items
+      responses:
+        '200':
+          description: List of items
+
+  /inventory/{id}:
+    get:
+      summary: Get specific item
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Item details
+        '404':
+          description: Not found
+    put:
+      summary: Update item name or description
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                inventory_name:
+                  type: string
+                description:
+                  type: string
+      responses:
+        '200':
+          description: Updated
+        '404':
+          description: Not found
+    delete:
+      summary: Delete item
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deleted
+        '404':
+          description: Not found
+
+  /inventory/{id}/photo:
+    get:
+      summary: Get item photo
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Image file
+        '404':
+          description: Not found
+    put:
+      summary: Update item photo
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                photo:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: Photo updated
+        '404':
+          description: Not found
+
+  /search:
+    post:
+      summary: Search item by ID
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                id:
+                  type: string
+                has_photo:
+                  type: string
+      responses:
+        '200':
+          description: Found item
+        '404':
+          description: Not found
+
+  /RegisterForm.html:
+    get:
+      summary: Get registration form HTML page
+      description: Returns the HTML file for registering a new item.
+      responses:
+        '200':
+          description: HTML form loaded successfully
+          content:
+            text/html:
+              schema:
+                type: string
+                example: "<!DOCTYPE html>..."
+
+  /SearchForm.html:
+    get:
+      summary: Get search form HTML page
+      description: Returns the HTML file for searching items.
+      responses:
+        '200':
+          description: HTML form loaded successfully
+          content:
+            text/html:
+              schema:
+                type: string
+                example: "<!DOCTYPE html>..."
