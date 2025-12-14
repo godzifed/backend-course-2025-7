@@ -1,3 +1,6 @@
+// 1. ПІДКЛЮЧЕННЯ DOTENV (Має бути найпершим!)
+require('dotenv').config();
+
 const express = require('express');
 const { program } = require('commander');
 const path = require('path');
@@ -6,181 +9,172 @@ const multer = require('multer');
 const swaggerUi = require('swagger-ui-express');
 const YAML = require('yamljs');
 
-// 1. Налаштування Commander для аргументів [cite: 38, 39, 40]
+const app = express();
+
+// 2. НАЛАШТУВАННЯ АРГУМЕНТІВ (Залишаємо для сумісності)
 program
-  .requiredOption('-h, --host <host>', 'server address')
-  .requiredOption('-p, --port <port>', 'server port')
-  .requiredOption('-c, --cache <path>', 'cache directory path');
+  .option('-h, --host <host>', 'Server host')
+  .option('-p, --port <port>', 'Server port')
+  .option('-c, --cache <path>', 'Cache directory');
 
 program.parse(process.argv);
 const options = program.opts();
 
-// Перевірка наявності кеш-директорії, створення якщо немає [cite: 41]
-if (!fs.existsSync(options.cache)) {
-  fs.mkdirSync(options.cache, { recursive: true });
+// 3. ГОЛОВНА ЗМІНА: ПРІОРИТЕТ КОНФІГУРАЦІЇ
+// Спочатку шукаємо в .env (process.env), потім в аргументах CLI, потім дефолт
+const PORT = process.env.PORT || options.port || 3000;
+const HOST = process.env.HOST || options.host || '0.0.0.0'; // 0.0.0.0 важливо для Docker!
+const CACHE = process.env.CACHE_DIR || options.cache || './cache';
+
+// Перевірка та створення папки кешу
+if (!fs.existsSync(CACHE)) {
+  fs.mkdirSync(CACHE, { recursive: true });
 }
 
-const app = express();
-
-// Middleware для парсингу JSON та urlencoded даних
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-
-// Налаштування Multer для завантаження фото у папку cache [cite: 48]
+// Налаштування Multer (збереження файлів)
 const storage = multer.diskStorage({
   destination: function (req, file, cb) {
-    cb(null, options.cache);
+    cb(null, CACHE);
   },
   filename: function (req, file, cb) {
-    cb(null, Date.now() + path.extname(file.originalname)); // Унікальне ім'я
+    cb(null, file.originalname);
   }
 });
 const upload = multer({ storage: storage });
 
-// "База даних" у пам'яті
+// Middleware для парсингу JSON та форм
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+// "База даних" в пам'яті (поки що)
 let inventory = [];
 
-// === ЕНДПОІНТИ ===
+// ================= МАРШРУТИ =================
 
-// 1. GET /RegisterForm.html - Веб форма реєстрації [cite: 61]
-// Примітка: Переконайтеся, що файл RegisterForm.html лежить поруч з index.js
-app.get('/RegisterForm.html', (req, res) => {
-    res.sendFile(path.join(__dirname, 'RegisterForm.html'));
-});
-
-// 2. GET /SearchForm.html - Веб форма пошуку [cite: 64]
-app.get('/SearchForm.html', (req, res) => {
-    res.sendFile(path.join(__dirname, 'SearchForm.html'));
-});
-
-// 3. POST /register - Реєстрація нового пристрою [cite: 48]
-app.post('/register', upload.single('photo'), (req, res) => {
-    const { inventory_name, description } = req.body;
-
-    // Якщо ім'я не задано - 400 Bad Request
-    if (!inventory_name) {
-        return res.status(400).send('Inventory name is required');
-    }
-
-    const newItem = {
-        id: Date.now().toString(), // Проста генерація ID
-        inventory_name,
-        description: description || '',
-        photo: req.file ? req.file.filename : null
-    };
-
-    inventory.push(newItem);
-    res.status(201).send('Created'); // [cite: 80]
-});
-
-// 4. GET /inventory - Список всіх речей [cite: 48]
+// 1. GET /inventory - Отримати всі товари
 app.get('/inventory', (req, res) => {
-    // Додаємо повне посилання на зображення до відповіді
-    const response = inventory.map(item => ({
-        ...item,
-        photoUrl: item.photo ? `http://${options.host}:${options.port}/inventory/${item.id}/photo` : null
-    }));
-    res.status(200).json(response);
+  // Додаємо посилання на фото до кожного елемента
+  const response = inventory.map(item => ({
+    ...item,
+    photoUrl: item.photo ? `http://${HOST}:${PORT}/inventory/${item.id}/photo` : null
+  }));
+  res.status(200).json(response);
 });
 
-// 5. GET /inventory/:id - Інформація про конкретну річ [cite: 48]
+// 2. GET /inventory/:id - Отримати один товар
 app.get('/inventory/:id', (req, res) => {
-    const item = inventory.find(i => i.id === req.params.id);
-    if (!item) return res.status(404).send('Not found');
-
+  const item = inventory.find(i => i.id === req.params.id);
+  if (item) {
     res.status(200).json({
-        ...item,
-        photoUrl: item.photo ? `http://${options.host}:${options.port}/inventory/${item.id}/photo` : null
+      ...item,
+      photoUrl: item.photo ? `http://${HOST}:${PORT}/inventory/${item.id}/photo` : null
     });
+  } else {
+    res.status(404).send('Not found');
+  }
 });
 
-// 6. PUT /inventory/:id - Оновлення імені або опису [cite: 48]
-app.put('/inventory/:id', (req, res) => {
-    const item = inventory.find(i => i.id === req.params.id);
-    if (!item) return res.status(404).send('Not found');
+// 3. POST /register - Створити товар (з фото)
+app.post('/register', upload.single('photo'), (req, res) => {
+  if (!req.body.inventory_name) {
+    return res.status(400).send('Inventory name is required');
+  }
 
-    const { inventory_name, description } = req.body;
-    if (inventory_name) item.inventory_name = inventory_name;
-    if (description) item.description = description;
+  const newItem = {
+    id: Date.now().toString(),
+    inventory_name: req.body.inventory_name,
+    description: req.body.description || '',
+    photo: req.file ? req.file.filename : null
+  };
 
-    res.status(200).send('Updated');
+  inventory.push(newItem);
+  res.status(201).send('Created');
 });
 
-// 7. GET /inventory/:id/photo - Отримання фото
-app.get('/inventory/:id/photo', (req, res) => {
-    const item = inventory.find(i => i.id === req.params.id);
-    if (!item || !item.photo) return res.status(404).send('Not found');
-
-   
-    const filePath = path.resolve(options.cache, item.photo);
-    
-    if (fs.existsSync(filePath)) {
-        res.setHeader('Content-Type', 'image/jpeg');
-        res.sendFile(filePath);
-    } else {
-        res.status(404).send('Photo file missing');
-    }
-});
-
-// 8. PUT /inventory/:id/photo - Оновлення фото [cite: 52]
+// 4. PUT /inventory/:id/photo - Оновити фото
 app.put('/inventory/:id/photo', upload.single('photo'), (req, res) => {
-    const item = inventory.find(i => i.id === req.params.id);
-    if (!item) return res.status(404).send('Not found');
-    
-    if (req.file) {
-        // Тут можна додати видалення старого файлу
-        item.photo = req.file.filename;
-        res.status(200).send('Photo updated');
-    } else {
-        res.status(400).send('No file uploaded');
-    }
+  const item = inventory.find(i => i.id === req.params.id);
+  if (!item) return res.status(404).send('Not found');
+  
+  if (!req.file) return res.status(400).send('No file uploaded');
+
+  item.photo = req.file.filename;
+  res.status(200).send('Photo updated');
 });
 
-// 9. DELETE /inventory/:id - Видалення речі [cite: 57]
-app.delete('/inventory/:id', (req, res) => {
-    const index = inventory.findIndex(i => i.id === req.params.id);
-    if (index === -1) return res.status(404).send('Not found');
+// 5. GET /inventory/:id/photo - Отримати файл фото
+app.get('/inventory/:id/photo', (req, res) => {
+  const item = inventory.find(i => i.id === req.params.id);
+  if (!item || !item.photo) return res.status(404).send('Not found');
 
+  // ВАЖЛИВО: Використовуємо path.resolve для Docker
+  const filePath = path.resolve(CACHE, item.photo);
+  
+  if (fs.existsSync(filePath)) {
+    res.sendFile(filePath);
+  } else {
+    res.status(404).send('File missing');
+  }
+});
+
+// 6. DELETE /inventory/:id - Видалити товар
+app.delete('/inventory/:id', (req, res) => {
+  const index = inventory.findIndex(i => i.id === req.params.id);
+  if (index !== -1) {
     inventory.splice(index, 1);
     res.status(200).send('Deleted');
+  } else {
+    res.status(404).send('Not found');
+  }
 });
 
-// 10. POST /search - Пошук пристрою [cite: 69, 70]
+// 7. PUT /inventory/:id - Оновити дані товару (JSON)
+app.put('/inventory/:id', (req, res) => {
+  const item = inventory.find(i => i.id === req.params.id);
+  if (!item) return res.status(404).send('Not found');
+
+  if (req.body.inventory_name) item.inventory_name = req.body.inventory_name;
+  if (req.body.description) item.description = req.body.description;
+  
+  res.status(200).json(item);
+});
+
+// 8. POST /search - Пошук (HTML форма)
 app.post('/search', (req, res) => {
-    const { id, has_photo } = req.body; // x-www-form-urlencoded
+    const query = req.body.query ? req.body.query.toLowerCase() : '';
+    const hasPhoto = req.body.has_photo === 'on';
+  
+    const results = inventory.filter(item => {
+      const matchesName = item.inventory_name.toLowerCase().includes(query);
+      return hasPhoto ? (matchesName && item.photo) : matchesName;
+    });
+  
+    // Формуємо просту HTML відповідь
+    let html = '<h1>Search Results</h1><ul>';
+    results.forEach(item => {
+        let photoLink = item.photo ? `<br><a href="/inventory/${item.id}/photo">View Photo</a>` : '';
+        html += `<li><b>${item.inventory_name}</b>: ${item.description} ${photoLink}</li>`;
+    });
+    html += '</ul><a href="/SearchForm.html">Back</a>';
     
-    const item = inventory.find(i => i.id === id);
-    if (!item) return res.status(404).send('Not found');
-
-    let responseItem = { ...item };
-    
-    // Якщо прапорець has_photo активний, додати посилання в опис [cite: 77]
-    if (has_photo === 'on' || has_photo === 'true') {
-         const photoLink = item.photo ? ` http://${options.host}:${options.port}/inventory/${item.id}/photo` : ' (No photo)';
-         responseItem.description += photoLink;
-    }
-
-    res.status(200).json(responseItem);
+    res.send(html);
 });
 
-// Swagger Documentation 
+// 9. Статичні файли (для HTML форм)
+// Обслуговуємо файли з поточної папки
+app.use(express.static(__dirname));
+
+// ================= SWAGGER =================
 try {
     const swaggerDocument = YAML.load('./swagger.yaml');
     app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
 } catch (e) {
-    console.log("Swagger file not found yet.");
+    console.log("Swagger file not found or invalid.");
 }
-// Обробка 405 Method Not Allowed (спрощена реалізація для всіх інших методів)
-app.use((req, res, next) => {
-    res.status(404).send('Not Found'); 
-    // Для строгого 405 потрібно перевіряти кожен маршрут окремо, 
-    // але в Express неіснуючий метод на існуючому маршруті зазвичай повертає 404.
-});
 
-
-
-// Запуск сервера [cite: 43]
-app.listen(options.port, options.host, () => {
-    console.log(`Server running at http://${options.host}:${options.port}`);
-    console.log(`Cache directory: ${options.cache}`);
+// ================= ЗАПУСК СЕРВЕРА =================
+// Використовуємо змінні PORT та HOST, які ми визначили на початку
+app.listen(PORT, HOST, () => {
+  console.log(`Server running inside DOCKER at http://${HOST}:${PORT}`);
+  console.log(`Cache directory: ${CACHE}`);
 });

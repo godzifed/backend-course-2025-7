@@ -1,0 +1,36 @@
+services:
+  app:
+    build: .
+    ports:
+      - "${PORT:-3000}:3000"  # Порт додатка
+      - "9229:9229"           # Порт для дебаггера
+    volumes:
+      - ./:/app               # Мапимо поточну папку в контейнер (Hot Reload)
+      - /app/node_modules     # Не перезаписуємо node_modules контейнера
+    environment:
+      - PORT=3000
+      - HOST=0.0.0.0
+      - CACHE_DIR=./cache
+      - DB_HOST=db
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+    depends_on:
+      - db
+    command: npm run dev      # Запускаємо nodemon
+
+  db:
+    image: mysql:8.0
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
+      MYSQL_DATABASE: ${DB_NAME}
+    ports:
+      - "3307:3306"
+    volumes:
+      - db_data:/var/lib/mysql
+      # Скрипт ініціалізації виконається при першому запуску:
+      - ./db_init:/docker-entrypoint-initdb.d
+
+volumes:
+  db_data:
